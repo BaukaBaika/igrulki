@@ -364,6 +364,57 @@ const G=[
  draw(){const s=this;X.fillStyle='#000';X.fillRect(0,16,W,H-16);X.fillStyle='#444';for(let y=20;y<H;y+=12)X.fillRect(W/2-1,y,2,6);
   T(s.score,W/2-40,48,'#0ff',16);T(s.cs,W/2+40,48,'#f3f',16);X.fillStyle='#0ff';X.fillRect(10,s.a,5,30);X.fillStyle='#f3f';X.fillRect(W-15,s.b,5,30);
   X.fillStyle='#fff';X.fillRect(s.x-2,s.y-2,5,5)}}
+
+{id:'meteors',name:'МЕТЕОРЫ',h:'←→ УКЛОНЯЙСЯ. ЗВЁЗДЫ = ОЧКИ.',
+ init(){this.px=W/2;this.py=H-30;this.meteors=[];this.stars=[];this.t=0;this.score=0;this.lives=3;this.spd=1.2;this.spawnT=0;this.shake=0;this.flash=0},
+ key(c){if(c=='ArrowLeft')this.px-=4;if(c=='ArrowRight')this.px+=4;this.px=cl(this.px,8,W-8)},
+ update(){const s=this;s.t++;s.spawnT++;
+  if(s.shake>0)s.shake--;
+  if(s.flash>0)s.flash--;
+  // Spawn meteors
+  if(s.spawnT>=Math.max(12,35-s.score/20|0)){s.spawnT=0;s.meteors.push({x:R(W),y:-8,r:4+R(6),vx:(Math.random()-.5)*.8,vy:s.spd+Math.random()*.6,hue:R(360)})}
+  // Spawn stars
+  if(s.t%120==0)s.stars.push({x:20+R(W-40),y:-8,l:300});
+  // Update meteors
+  s.meteors.forEach(m=>{m.x+=m.vx;m.y+=m.vy});
+  s.meteors=s.meteors.filter(m=>m.y<H+10);
+  // Update stars
+  for(let i=s.stars.length-1;i>=0;i--){const st=s.stars[i];st.y+=.8;st.l--;if(st.l<=0)s.stars.splice(i,1)}
+  // Collision: meteors vs player
+  s.meteors.forEach(m=>{if(Math.abs(m.x-s.px)<m.r+6&&Math.abs(m.y-s.py)<m.r+5){s.lives--;s.shake=12;s.flash=8;beep(100,.3,'sawtooth');m.dead=1}});
+  s.meteors=s.meteors.filter(m=>!m.dead);
+  // Collision: stars vs player
+  for(let i=s.stars.length-1;i>=0;i--){const st=s.stars[i];if(Math.abs(st.x-s.px)<12&&Math.abs(st.y-s.py)<12){s.score+=5;beep(880,.06,'triangle',.06);s.flash=3;s.stars.splice(i,1)}}
+  if(!s.lives)return gameOver()},
+ draw(){const s=this;
+  // Background
+  X.fillStyle='#05001a';X.fillRect(0,16,W,H-16);
+  // Stars background
+  for(let i=0;i<30;i++){X.fillStyle=`rgba(200,180,255,${.1+Math.sin(fr+i)*.05})`;X.fillRect((i*97+fr*.1)%W,(i*53)%(H-16),1,1)}
+  // Meteors
+  s.meteors.forEach(m=>{
+   X.fillStyle=`hsl(${m.hue},80%,40%)`;
+   X.beginPath();X.arc(m.x,m.y,m.r,0,Math.PI*2);X.fill();
+   // Trail
+   X.fillStyle='rgba(255,100,30,.3)';
+   X.beginPath();X.arc(m.x-m.vx*2,m.y-m.vy*2,m.r*.6,0,Math.PI*2);X.fill()});
+  // Stars (collectibles)
+  s.stars.forEach(st=>{
+   const a=st.l<30?st.l/30:1;
+   X.globalAlpha=a;
+   X.fillStyle='#ffe040';
+   X.beginPath();
+   for(let i=0;i<5;i++){const ang=(i*4*Math.PI/5)-Math.PI/2;const r=i%2===0?6:3;X.lineTo(st.x+Math.cos(ang)*r,st.y+Math.sin(ang)*r)}
+   X.closePath();X.fill();
+   // Glow
+   X.fillStyle='rgba(255,224,64,.15)';X.beginPath();X.arc(st.x,st.y,10,0,Math.PI*2);X.fill();
+   X.globalAlpha=1});
+  // Player ship
+  const bx=s.shake?R(5)-2:0;
+  spr(SHIP,s.px-7+bx,s.py-7,2,{'#':'#0ff','o':'#fff','f':s.flash>0?'#ff0':'#ff6a00'});
+  // HUD
+  T('★ '+s.score,W/2,12,'#ffe040',8);T('♥'.repeat(s.lives),W-50,12,'#f44',8,'right');
+  if(s.shake){X.fillStyle='rgba(255,60,0,.15)';X.fillRect(0,16,W,H-16)}}}
 ];
 
 // ================= ОБОЛОЧКА =================

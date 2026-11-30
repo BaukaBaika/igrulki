@@ -363,7 +363,7 @@ const G=[
   if(s.x>W){s.score++;beep(880,.2);s.serve(-1)}},
  draw(){const s=this;X.fillStyle='#000';X.fillRect(0,16,W,H-16);X.fillStyle='#444';for(let y=20;y<H;y+=12)X.fillRect(W/2-1,y,2,6);
   T(s.score,W/2-40,48,'#0ff',16);T(s.cs,W/2+40,48,'#f3f',16);X.fillStyle='#0ff';X.fillRect(10,s.a,5,30);X.fillStyle='#f3f';X.fillRect(W-15,s.b,5,30);
-  X.fillStyle='#fff';X.fillRect(s.x-2,s.y-2,5,5)}}
+  X.fillStyle='#fff';X.fillRect(s.x-2,s.y-2,5,5)}},
 
 {id:'meteors',name:'МЕТЕОРЫ',h:'←→ УКЛОНЯЙСЯ. ЗВЁЗДЫ = ОЧКИ.',
  init(){this.px=W/2;this.py=H-30;this.meteors=[];this.stars=[];this.t=0;this.score=0;this.lives=3;this.spd=1.2;this.spawnT=0;this.shake=0;this.flash=0},

@@ -24,9 +24,17 @@ canvas{display:block;image-rendering:pixelated;image-rendering:crisp-edges;outli
 #scr:after{content:"";position:absolute;inset:0;pointer-events:none;
  background:repeating-linear-gradient(0deg,rgba(0,0,0,.28) 0 1px,transparent 1px 3px),radial-gradient(ellipse at center,transparent 60%,rgba(0,0,0,.45))}
 #hint{margin-top:12px;font-size:9px;line-height:1.8;text-align:center;color:#a77fe6}
+#lock{position:fixed;inset:0;z-index:9;display:none;align-items:center;justify-content:center;background:#0b0016ee}
+body.locked #lock{display:flex}
+#lock form{text-align:center;padding:28px;background:#170330;border:4px solid #7b3cd0;border-radius:16px;box-shadow:0 0 40px #a04dff66}
+#lock h2{margin:0 0 18px;font-size:16px;color:#ffe94a;text-shadow:0 0 8px #ff3cf0}
+#lock input{font:16px "Press Start 2P",monospace;width:9ch;padding:10px;text-align:center;letter-spacing:6px;background:#000;color:#0ff;border:2px solid #0ff;border-radius:6px}
+#lock button{display:block;margin:16px auto 0;font:10px "Press Start 2P",monospace;padding:12px 18px;background:#ff3cf0;color:#fff;border:0;border-radius:6px;cursor:pointer}
+#lock p{min-height:12px;margin:12px 0 0;font-size:8px;color:#f55}
 </style>
 </head>
-<body>
+<body class="locked">
+<div id="lock"><form><h2>ВВЕДИТЕ КОД</h2><input id="pw" type="password" inputmode="numeric" autocomplete="off" maxlength="8" aria-label="Код доступа"><button>ВОЙТИ</button><p id="err"></p></form></div>
 <div id="cab">
  <div id="mq">★ IGRULKI ★</div>
  <div id="scr"><canvas id="c" width="320" height="240" tabindex="0"></canvas></div>
@@ -218,7 +226,7 @@ function start(i){sel=i;cur=G[i];cur.init();state='play';over=paused=newHi=false
 function gameOver(){if(over)return;over=true;const id=G[sel].id;if(cur.score>(HI[id]||0)){HI[id]=cur.score;saveHi();newHi=true}}
 function toMenu(){state='menu';cur=null;beep(330,.06)}
 
-addEventListener('keydown',e=>{const c=e.code;if(/^Arrow|^Space$/.test(c))e.preventDefault();K[c]=true;
+addEventListener('keydown',e=>{if(document.body.classList.contains('locked'))return;const c=e.code;if(/^Arrow|^Space$/.test(c))e.preventDefault();K[c]=true;
  if(e.repeat&&!/^Arrow/.test(c))return;
  if(c=='KeyM'){snd=!snd;return}
  if(state=='menu'){if(e.repeat)return;
@@ -261,6 +269,17 @@ function fit(){const s=Math.min((innerWidth-60)/W,(innerHeight-170)/H),k=s>=2?Ma
 addEventListener('resize',fit);fit();
 try{document.fonts.load('8px "Press Start 2P"')}catch(e){}
 C.focus();requestAnimationFrame(loop);
+}
+</script>
+<script>
+{
+const HASH='c7f5352aa2dc36cd8f8aa4e36d3183c6f3d0cf324bc3d62b7d92415d6617a2ef',b=document.body,pw=document.getElementById('pw');
+const open=()=>{b.classList.remove('locked');document.getElementById('c').focus()};
+try{if(sessionStorage.getItem('igrulki_ok')===HASH)open()}catch(e){}
+if(b.classList.contains('locked'))pw.focus();
+document.querySelector('#lock form').addEventListener('submit',async e=>{e.preventDefault();
+ const d=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(pw.value)),h=[...new Uint8Array(d)].map(x=>x.toString(16).padStart(2,'0')).join('');
+ if(h===HASH){try{sessionStorage.setItem('igrulki_ok',HASH)}catch(e){}open()}else{document.getElementById('err').textContent='НЕВЕРНЫЙ КОД';pw.value='';pw.focus()}});
 }
 </script>
 </body>

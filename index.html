@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IGRULKI — ретро-аркада</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+/* VOICE: аркадный автомат 90-х, весёлый и шумный
+   IDEA: корпус игрового автомата с ЭЛТ-экраном
+   PICTURE: сам экран с игрой — он и есть главное
+   COLOUR/TYPE: фиолетовый корпус, неон (циан, маджента, жёлтый); Press Start 2P
+   LAYOUT: вывеска сверху, экран по центру, подсказки под ним */
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
+ background:#0b0016 radial-gradient(circle at 50% 40%,#2b0a4f,#0b0016 70%);font-family:"Press Start 2P",monospace;color:#c9a6ff}
+#cab{padding:14px 14px 10px;background:linear-gradient(#3a1266,#170330);border:4px solid #7b3cd0;border-radius:20px;
+ box-shadow:0 0 50px #a04dff66,inset 0 0 24px #000}
+#mq{text-align:center;font-size:clamp(14px,3vw,22px);color:#ffe94a;letter-spacing:3px;margin:4px 0 12px;
+ text-shadow:0 0 6px #ff3cf0,0 0 14px #ff3cf0}
+#scr{position:relative;border-radius:12px;overflow:hidden;border:3px solid #000;box-shadow:0 0 22px #00f0ff55}
+canvas{display:block;image-rendering:pixelated;image-rendering:crisp-edges;outline:none}
+#scr:after{content:"";position:absolute;inset:0;pointer-events:none;
+ background:repeating-linear-gradient(0deg,rgba(0,0,0,.28) 0 1px,transparent 1px 3px),radial-gradient(ellipse at center,transparent 60%,rgba(0,0,0,.45))}
+#hint{margin-top:12px;font-size:9px;line-height:1.8;text-align:center;color:#a77fe6}
+</style>
+</head>
+<body>
+<div id="cab">
+ <div id="mq">★ IGRULKI ★</div>
+ <div id="scr"><canvas id="c" width="320" height="240" tabindex="0"></canvas></div>
+</div>
+<div id="hint">Кликните по экрану, чтобы играть с клавиатуры<br>Стрелки · Пробел · Enter · Esc — меню · P — пауза · M — звук</div>
+<script>
+{
+const C=document.getElementById('c'),X=C.getContext('2d'),W=320,H=240;
+const R=n=>Math.random()*n|0, cl=(v,a,b)=>Math.max(a,Math.min(b,v));
+const K={};let fr=0;
+
+// ---------- вывод ----------
+function T(s,x,y,c='#fff',sz=8,al='center'){X.fillStyle=c;X.font=sz+'px "Press Start 2P",monospace';X.textAlign=al;X.fillText(s,x,y)}
+function cell(x,y,s,c){X.fillStyle=c;X.fillRect(x,y,s-1,s-1);X.fillStyle='rgba(255,255,255,.35)';X.fillRect(x,y,s-1,2);X.fillStyle='rgba(0,0,0,.3)';X.fillRect(x,y+s-3,s-1,2)}
+function spr(p,x,y,ps,col){p.forEach((r,i)=>{for(let j=0;j<r.length;j++){const c=col[r[j]];if(c){X.fillStyle=c;X.fillRect(x+j*ps,y+i*ps,ps,ps)}}})}
+
+// ---------- звук (8-бит, Web Audio) ----------
+let AC=null,snd=true;
+function beep(f=440,d=.08,t='square',v=.05){if(!snd)return;try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();
+ const o=AC.createOscillator(),g=AC.createGain();o.type=t;o.frequency.value=f;g.gain.setValueAtTime(v,AC.currentTime);
+ g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+d);o.connect(g).connect(AC.destination);o.start();o.stop(AC.currentTime+d)}catch(e){}}
+
+// ---------- рекорды ----------
+let HI={};try{HI=JSON.parse(localStorage.getItem('igrulki_hi')||'{}')}catch(e){}
+function saveHi(){try{localStorage.setItem('igrulki_hi',JSON.stringify(HI))}catch(e){}}
+
+// ---------- спрайты ----------
+const BIRD=['..####..','.####o#.','#######f','#######f','.######.','..####..'];
+const INV=['..#..#..','.######.','##o##o##','########','#.#..#.#','..#..#..'];
+const SHIP=['...#...','..###..','..#o#..','.#####.','#######','##.#.##','.f...f.'];
+const IMP=['..####..','.#o##o#.','.######.','..#mm#..','.######.','#.####.#','..#..#..','.##..##.'];
+
+// ================= ИГРЫ =================
+const TC={I:'#0ff',O:'#ff0',T:'#c4f',S:'#3f3',Z:'#f33',J:'#47f',L:'#f93'};
+const SH={I:[[1,1,1,1]],O:[[1,1],[1,1]],T:[[0,1,0],[1,1,1]],S:[[0,1,1],[1,1,0]],Z:[[1,1,0],[0,1,1]],J:[[1,0,0],[1,1,1]],L:[[0,0,1],[1,1,1]]};
+const MAP=['################','#......#.......#','#.##...#..###..#','#.#....#....#..#','#.#..#####..#..#','#......#.......#',
+ '###.#..#..##.###','#...#.....#....#','#.###..##.#.##.#','#......#.......#','#..##..#..###..#','#..#.......#...#',
+ '#..#..###..#...#','#..............#','#......#.......#','################'];
+
+const G=[
+{id:'blocks',name:'БЛОКИ',h:'СОБИРАЙ ЛИНИИ. ↑ ПОВОРОТ',
+ init(){this.b=[...Array(20)].map(()=>Array(10).fill(0));this.score=0;this.lines=0;this.t=0;this.nx=this.rnd();this.spawn()},
+ rnd(){const k='IOTSZJL'[R(7)];return{k,m:SH[k]}},
+ spawn(){this.p=this.nx;this.nx=this.rnd();this.px=(10-this.p.m[0].length)>>1;this.py=0;if(this.hit(this.p.m,this.px,this.py))gameOver()},
+ hit(m,x,y){return m.some((r,i)=>r.some((v,j)=>v&&(x+j<0||x+j>=10||y+i>=20||(y+i>=0&&this.b[y+i][x+j]))))},
+ rot(m){return m[0].map((_,j)=>m.map(r=>r[j]).reverse())},
+ key(c){const m=this.p.m;
+  if(c=='ArrowLeft'&&!this.hit(m,this.px-1,this.py))this.px--;
+  if(c=='ArrowRight'&&!this.hit(m,this.px+1,this.py))this.px++;
+  if(c=='ArrowUp'){const r=this.rot(m);for(const k of[0,-1,1,-2,2])if(!this.hit(r,this.px+k,this.py)){this.p={k:this.p.k,m:r};this.px+=k;beep(520,.03);break}}
+  if(c=='ArrowDown'){this.drop();this.score++}
+  if(c=='Space'){while(!this.hit(m,this.px,this.py+1)){this.py++;this.score+=2}this.lock()}},
+ drop(){if(this.hit(this.p.m,this.px,this.py+1))this.lock();else this.py++},
+ lock(){this.p.m.forEach((r,i)=>r.forEach((v,j)=>{if(v&&this.py+i>=0)this.b[this.py+i][this.px+j]=this.p.k}));
+  this.b=this.b.filter(r=>r.some(v=>!v));const n=20-this.b.length;while(this.b.length<20)this.b.unshift(Array(10).fill(0));
+  if(n){this.lines+=n;this.score+=[0,40,100,300,1200][n]*(1+(this.lines/10|0));beep(880,.15)}else beep(180,.05);this.spawn()},
+ update(){if(++this.t>=Math.max(4,46-(this.lines/10|0)*5)){this.t=0;this.drop()}},
+ draw(){const S=11,ox=105,oy=18;X.fillStyle='#08001a';X.fillRect(0,16,W,H-16);X.fillStyle='#000';X.fillRect(ox,oy,110,220);
+  X.strokeStyle='#7b3cd0';X.lineWidth=2;X.strokeRect(ox-2,oy-2,114,224);
+  this.b.forEach((r,i)=>r.forEach((v,j)=>v&&cell(ox+j*S,oy+i*S,S,TC[v])));
+  let g=this.py;while(!this.hit(this.p.m,this.px,g+1))g++;
+  X.fillStyle='rgba(255,255,255,.12)';this.p.m.forEach((r,i)=>r.forEach((v,j)=>v&&X.fillRect(ox+(this.px+j)*S,oy+(g+i)*S,S-1,S-1)));
+  this.p.m.forEach((r,i)=>r.forEach((v,j)=>v&&this.py+i>=0&&cell(ox+(this.px+j)*S,oy+(this.py+i)*S,S,TC[this.p.k])));
+  T('ДАЛЕЕ',268,40,'#c9a6ff');this.nx.m.forEach((r,i)=>r.forEach((v,j)=>v&&cell(246+j*S,52+i*S,S,TC[this.nx.k])));
+  T('ЛИНИИ',52,40,'#c9a6ff');T(this.lines,52,56,'#fff',10);T('УРОВЕНЬ',52,90,'#c9a6ff');T((this.lines/10|0)+1,52,106,'#fff',10)}},
+
+{id:'bird',name:'ПТИЦА',h:'↑ ИЛИ ПРОБЕЛ — ВЗМАХ',
+ init(){this.y=110;this.v=0;this.p=[];this.t=0;this.score=0;this.gx=0},
+ key(c){if(c=='ArrowUp'||c=='Space'){this.v=-3.9;beep(520,.05,'triangle',.08)}},
+ update(){this.v=Math.min(this.v+.22,6);this.y+=this.v;this.gx=(this.gx+1.5)%16;
+  if(++this.t%92==1)this.p.push({x:W,g:40+R(110)});
+  for(const p of this.p){p.x-=1.5;if(!p.s&&p.x+26<60){p.s=1;this.score++;beep(990,.06)}
+   if(66>p.x&&54<p.x+26&&(this.y-5<p.g||this.y+5>p.g+72)){beep(120,.3,'sawtooth');return gameOver()}}
+  this.p=this.p.filter(p=>p.x>-30);if(this.y>H-20||this.y<16){beep(120,.3,'sawtooth');gameOver()}},
+ draw(){X.fillStyle='#4ec0ff';X.fillRect(0,16,W,H-16);X.fillStyle='#bfe9ff';for(let i=0;i<5;i++)X.fillRect((i*80-this.t*.3%80+80)%400-40,60+(i%2)*30,40,8);
+  for(const p of this.p){X.fillStyle='#2c9a2c';X.fillRect(p.x,16,26,p.g-16);X.fillRect(p.x,p.g+72,26,H);
+   X.fillStyle='#46d846';X.fillRect(p.x-3,p.g-10,32,10);X.fillRect(p.x-3,p.g+72,32,10);X.fillStyle='#1b5e1b';X.fillRect(p.x+20,16,3,p.g-26);X.fillRect(p.x+20,p.g+82,3,H)}
+  X.fillStyle='#d9b26a';X.fillRect(0,H-20,W,20);X.fillStyle='#b08a45';for(let x=-this.gx;x<W;x+=16)X.fillRect(x,H-20,8,4);
+  spr(BIRD,52,this.y-6,2,{'#':'#ffd400','o':'#000','f':'#ff6a00'})}},
+
+{id:'snake',name:'ЗМЕЙКА',h:'СТРЕЛКИ. ЕШЬ ЯБЛОКИ',
+ init(){this.s=[{x:10,y:7},{x:9,y:7},{x:8,y:7}];this.d={x:1,y:0};this.q=[];this.t=0;this.sp=8;this.score=0;this.food()},
+ food(){do{this.f={x:R(20),y:R(14)}}while(this.s.some(p=>p.x==this.f.x&&p.y==this.f.y))},
+ key(c){const m={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[c];if(m&&this.q.length<3)this.q.push(m)},
+ update(){if(++this.t<this.sp)return;this.t=0;
+  if(this.q.length){const[a,b]=this.q.shift();if(a!=-this.d.x||b!=-this.d.y)this.d={x:a,y:b}}
+  const h={x:this.s[0].x+this.d.x,y:this.s[0].y+this.d.y},eat=h.x==this.f.x&&h.y==this.f.y,body=eat?this.s:this.s.slice(0,-1);
+  if(h.x<0||h.y<0||h.x>=20||h.y>=14||body.some(p=>p.x==h.x&&p.y==h.y)){beep(110,.4,'sawtooth');return gameOver()}
+  this.s.unshift(h);if(eat){this.score+=10;beep(660);this.sp=Math.max(3,8-(this.score/50|0));this.food()}else this.s.pop()},
+ draw(){for(let y=0;y<14;y++)for(let x=0;x<20;x++){X.fillStyle=(x+y)%2?'#0b2a12':'#0e3317';X.fillRect(x*16,16+y*16,16,16)}
+  X.fillStyle='#f33';X.fillRect(this.f.x*16+3,16+this.f.y*16+4,10,10);X.fillStyle='#3c3';X.fillRect(this.f.x*16+8,16+this.f.y*16+1,3,4);
+  this.s.forEach((p,i)=>cell(p.x*16+1,16+p.y*16+1,15,i?'#5de05d':'#b8ff5a'))}},
+
+{id:'maze',name:'ЛАБИРИНТ 3D',h:'↑↓ ХОД ←→ ПОВОРОТ ПРОБЕЛ ОГОНЬ',
+ init(){this.px=1.5;this.py=1.5;this.a=.8;this.hp=100;this.score=0;this.cd=0;this.fl=0;this.wave=0;this.hurt=0;this.spawn()},
+ spawn(){this.wave++;this.en=[];let n=0;while(this.en.length<2+this.wave*2&&n++<500){const x=1+R(14)+.5,y=1+R(14)+.5;
+  if(MAP[y|0][x|0]=='.'&&Math.hypot(x-this.px,y-this.py)>5)this.en.push({x,y,hp:2,cd:0})}},
+ wall(x,y){const r=MAP[y|0];return !r||r[x|0]!='.'},
+ los(e){const dx=e.x-this.px,dy=e.y-this.py,d=Math.hypot(dx,dy);for(let t=0;t<d;t+=.1)if(this.wall(this.px+dx*t/d,this.py+dy*t/d))return false;return true},
+ update(){const s=this;if(K.ArrowLeft)s.a-=.045;if(K.ArrowRight)s.a+=.045;
+  const m=(K.ArrowUp?1:0)-(K.ArrowDown?1:0);
+  if(m){const dx=Math.cos(s.a)*.055*m,dy=Math.sin(s.a)*.055*m;if(!s.wall(s.px+dx+Math.sign(dx)*.2,s.py))s.px+=dx;if(!s.wall(s.px,s.py+dy+Math.sign(dy)*.2))s.py+=dy}
+  if(s.cd>0)s.cd--;if(s.fl>0)s.fl--;if(s.hurt>0)s.hurt--;
+  if(K.Space&&!s.cd){s.cd=18;s.fl=5;beep(110,.15,'sawtooth',.08);let best=null,bd=1e9;
+   for(const e of s.en){const dx=e.x-s.px,dy=e.y-s.py,d=Math.hypot(dx,dy);let da=Math.atan2(dy,dx)-s.a;da=Math.atan2(Math.sin(da),Math.cos(da));
+    if(Math.abs(da)<.3/d+.03&&d<bd&&s.los(e)){best=e;bd=d}}
+   if(best&&--best.hp<=0){best.dead=1;s.score+=100;beep(700,.15,'square',.06)}}
+  s.en=s.en.filter(e=>!e.dead);if(!s.en.length){s.hp=Math.min(100,s.hp+30);s.score+=250;beep(1000,.3,'triangle');s.spawn()}
+  for(const e of s.en){const dx=s.px-e.x,dy=s.py-e.y,d=Math.hypot(dx,dy);
+   if(d<9&&d>.7&&s.los(e)){const v=.018+s.wave*.003,nx=e.x+dx/d*v,ny=e.y+dy/d*v;if(!s.wall(nx,e.y))e.x=nx;if(!s.wall(e.x,ny))e.y=ny}
+   if(e.cd>0)e.cd--;else if(d<1){s.hp-=10;s.hurt=10;e.cd=45;beep(80,.25,'square',.09);if(s.hp<=0)return gameOver()}}},
+ draw(){const s=this,top=16,h=H-top,FOV=Math.PI/3,N=160,z=[];
+  X.fillStyle='#2a2a33';X.fillRect(0,top,W,h/2);X.fillStyle='#4a2c1a';X.fillRect(0,top+h/2,W,h/2);
+  for(let i=0;i<N;i++){const ra=s.a-FOV/2+FOV*(i+.5)/N,c=Math.cos(ra),sn=Math.sin(ra),ddx=Math.abs(1/c),ddy=Math.abs(1/sn);
+   let mx=s.px|0,my=s.py|0,sx,sy,dx,dy,side=0;
+   if(c<0){sx=-1;dx=(s.px-mx)*ddx}else{sx=1;dx=(mx+1-s.px)*ddx}
+   if(sn<0){sy=-1;dy=(s.py-my)*ddy}else{sy=1;dy=(my+1-s.py)*ddy}
+   for(let k=0;k<64;k++){if(dx<dy){dx+=ddx;mx+=sx;side=0}else{dy+=ddy;my+=sy;side=1}if(MAP[my][mx]!='.')break}
+   const raw=side?dy-ddy:dx-ddx,d=raw*Math.cos(ra-s.a);z[i]=d;
+   const wx=side?s.px+raw*c:s.py+raw*sn,fr2=wx-Math.floor(wx),wh=Math.min(h*3,h/d*.9);
+   let k2=Math.max(.15,1-d/11)*(side?.7:1);if(fr2<.05||fr2>.95)k2*=.5;
+   X.fillStyle=`rgb(${190*k2|0},${70*k2|0},${50*k2|0})`;X.fillRect(i*2,top+(h-wh)/2,2,wh)}
+  const list=s.en.map(e=>{const dx=e.x-s.px,dy=e.y-s.py;let da=Math.atan2(dy,dx)-s.a;da=Math.atan2(Math.sin(da),Math.cos(da));return{e,da,pd:Math.hypot(dx,dy)*Math.cos(da)}})
+   .filter(o=>o.pd>.2&&Math.abs(o.da)<FOV/2+.3).sort((a,b)=>b.pd-a.pd);
+  for(const o of list){const sz=h/o.pd*.6,cx=(o.da/FOV+.5)*W,y1=top+h/2+h/o.pd*.45,ps=sz/8,y0=y1-sz,col={'#':o.e.hp<2?'#b33':'#3a3','o':'#ff0','m':'#600'};
+   for(let j=0;j<8;j++){const x0=cx-sz/2+j*ps,zi=cl((x0+ps/2)/2|0,0,N-1);if(z[zi]<o.pd)continue;
+    for(let r=0;r<8;r++){const cc=col[IMP[r][j]];if(cc){X.fillStyle=cc;X.fillRect(x0,y0+r*ps,ps+.5,ps+.5)}}}}
+  X.fillStyle='#fff';X.fillRect(159,top+h/2-4,2,8);X.fillRect(156,top+h/2-1,8,2);
+  if(s.fl){X.fillStyle='#ffdd33';X.beginPath();X.arc(160,196,10+s.fl,0,7);X.fill()}
+  X.fillStyle='#555';X.fillRect(150,200,20,40);X.fillStyle='#888';X.fillRect(154,192,12,14);X.fillStyle='#333';X.fillRect(157,192,6,4);
+  if(s.hurt){X.fillStyle='rgba(255,0,0,.3)';X.fillRect(0,top,W,h)}
+  T('HP '+s.hp,6,232,s.hp>30?'#3f3':'#f33',8,'left');T('ВОЛНА '+s.wave+'  ВРАГИ '+s.en.length,W-6,232,'#ff0',8,'right')}},
+
+{id:'space',name:'КОСМОБОЙ',h:'СТРЕЛКИ — ПОЛЁТ, ПРОБЕЛ — ОГОНЬ',
+ init(){this.x=160;this.y=210;this.b=[];this.e=[];this.eb=[];this.t=0;this.cd=0;this.score=0;this.hp=3;this.inv=0;
+  this.st=[...Array(50)].map(()=>({x:R(W),y:16+R(H-16),s:1+Math.random()*2}))},
+ update(){const s=this;s.t++;
+  if(K.ArrowLeft)s.x-=2.6;if(K.ArrowRight)s.x+=2.6;if(K.ArrowUp)s.y-=2.6;if(K.ArrowDown)s.y+=2.6;s.x=cl(s.x,8,W-8);s.y=cl(s.y,40,H-10);
+  if(s.cd>0)s.cd--;if(K.Space&&!s.cd){s.b.push({x:s.x,y:s.y-8});s.cd=9;beep(1400,.03,'square',.02)}
+  if(s.t%Math.max(14,48-(s.score/150|0)*3)==0)s.e.push({x:12+R(W-24),y:10,v:.5+Math.random()*1.1+s.score/3000,ph:Math.random()*99});
+  s.st.forEach(p=>{p.y+=p.s*.6;if(p.y>H){p.y=16;p.x=R(W)}});
+  s.b.forEach(b=>b.y-=5);s.b=s.b.filter(b=>b.y>16);s.eb.forEach(b=>b.y+=2.4);s.eb=s.eb.filter(b=>b.y<H);
+  for(const e of s.e){e.y+=e.v;e.x+=Math.sin((s.t+e.ph)/25)*.8;if(Math.random()<.006)s.eb.push({x:e.x,y:e.y+6});
+   const j=s.b.findIndex(b=>Math.abs(b.x-e.x)<9&&Math.abs(b.y-e.y)<8);if(j>=0){s.b.splice(j,1);e.dead=1;s.score+=10;beep(180,.1,'sawtooth',.05)}}
+  s.e=s.e.filter(e=>!e.dead&&e.y<H+10);
+  if(s.inv>0)s.inv--;else if(s.e.some(e=>Math.abs(e.x-s.x)<11&&Math.abs(e.y-s.y)<11)||s.eb.some(b=>Math.abs(b.x-s.x)<6&&Math.abs(b.y-s.y)<7)){
+   s.hp--;s.inv=90;beep(90,.4,'sawtooth',.08);if(!s.hp)return gameOver()}},
+ draw(){const s=this;X.fillStyle='#000010';X.fillRect(0,16,W,H-16);s.st.forEach(p=>{X.fillStyle=p.s>2.2?'#fff':'#557';X.fillRect(p.x,p.y,1,p.s>2.2?2:1)});
+  X.fillStyle='#ff0';s.b.forEach(b=>X.fillRect(b.x-1,b.y-4,2,6));X.fillStyle='#f55';s.eb.forEach(b=>X.fillRect(b.x-1,b.y,3,3));
+  s.e.forEach(e=>spr(INV,e.x-8,e.y-6,2,{'#':'#f3f','o':'#ff0'}));
+  if(!(s.inv&4))spr(SHIP,s.x-7,s.y-7,2,{'#':'#0ff','o':'#fff','f':s.t&4?'#f80':'#ff0'});
+  T('♥'.repeat(s.hp),6,232,'#f44',8,'left')}},
+
+{id:'bricks',name:'КИРПИЧИ',h:'←→ РАКЕТКА, ПРОБЕЛ — ЗАПУСК',
+ init(){this.score=0;this.lives=3;this.sp=2.6;this.lvl()},
+ lvl(){this.br=[];for(let r=0;r<5;r++)for(let c=0;c<10;c++)this.br.push({x:10+c*30,y:30+r*10,c:['#f33','#f93','#ff3','#3f3','#39f'][r]});this.reset()},
+ reset(){this.px=140;this.bx=160;this.by=219;this.vx=0;this.vy=0;this.stuck=1},
+ key(c){if(c=='Space'&&this.stuck){this.stuck=0;this.vx=1.4;this.vy=-this.sp;beep(600,.05)}},
+ update(){const s=this;if(K.ArrowLeft)s.px-=4;if(K.ArrowRight)s.px+=4;s.px=cl(s.px,0,W-40);
+  if(s.stuck){s.bx=s.px+20;s.by=219;return}
+  s.bx+=s.vx;s.by+=s.vy;if(s.bx<3){s.bx=3;s.vx=Math.abs(s.vx)}if(s.bx>W-3){s.bx=W-3;s.vx=-Math.abs(s.vx)}if(s.by<19){s.by=19;s.vy=Math.abs(s.vy)}
+  if(s.vy>0&&s.by>221&&s.by<229&&s.bx>s.px-3&&s.bx<s.px+43){s.vy=-Math.abs(s.vy);s.vx=(s.bx-s.px-20)/7;beep(440,.03)}
+  if(s.by>H){s.lives--;beep(130,.35,'sawtooth');if(!s.lives)return gameOver();s.reset()}
+  const i=s.br.findIndex(b=>s.bx>b.x-2&&s.bx<b.x+30&&s.by>b.y-2&&s.by<b.y+10);
+  if(i>=0){s.br.splice(i,1);s.vy=-s.vy;s.score+=10;beep(700+R(200),.04);if(!s.br.length){s.sp+=.4;s.lvl()}}},
+ draw(){const s=this;X.fillStyle='#0a0520';X.fillRect(0,16,W,H-16);s.br.forEach(b=>cell(b.x,b.y,29,b.c));
+  X.fillStyle='#ddd';X.fillRect(s.px,224,40,5);X.fillStyle='#0ff';X.fillRect(s.px,224,40,2);
+  X.fillStyle='#fff';X.fillRect(s.bx-2,s.by-2,5,5);T('♥'.repeat(s.lives),6,238,'#f44',8,'left')}},
+
+{id:'pong',name:'ПИНГ-ПОНГ',h:'↑↓ РАКЕТКА. НЕ ПРОПУСТИ 5',
+ init(){this.a=105;this.b=105;this.cs=0;this.score=0;this.serve(1)},
+ serve(d){this.x=160;this.y=128;this.vx=2.2*d;this.vy=(Math.random()*2-1)*1.5;this.w=40},
+ update(){const s=this;if(s.w>0){s.w--;return}
+  if(K.ArrowUp)s.a-=3.2;if(K.ArrowDown)s.a+=3.2;s.a=cl(s.a,17,H-31);
+  s.b+=cl(s.y-15-s.b,-2.3-s.score*.1,2.3+s.score*.1);s.b=cl(s.b,17,H-31);
+  s.x+=s.vx;s.y+=s.vy;if(s.y<19||s.y>H-3){s.vy*=-1;s.y=cl(s.y,19,H-3);beep(300,.03)}
+  if(s.vx<0&&s.x<16&&s.x>8&&s.y>s.a-3&&s.y<s.a+33){s.vx=Math.min(6,-s.vx*1.06);s.vy+=(s.y-s.a-15)/8;beep(440,.04)}
+  if(s.vx>0&&s.x>304&&s.x<312&&s.y>s.b-3&&s.y<s.b+33){s.vx=-Math.min(6,s.vx*1.06);s.vy+=(s.y-s.b-15)/8;beep(440,.04)}
+  if(s.x<0){s.cs++;beep(150,.25,'sawtooth');if(s.cs>=5)return gameOver();s.serve(1)}
+  if(s.x>W){s.score++;beep(880,.2);s.serve(-1)}},
+ draw(){const s=this;X.fillStyle='#000';X.fillRect(0,16,W,H-16);X.fillStyle='#444';for(let y=20;y<H;y+=12)X.fillRect(159,y,2,6);
+  T(s.score,120,48,'#0ff',16);T(s.cs,200,48,'#f3f',16);X.fillStyle='#0ff';X.fillRect(10,s.a,5,30);X.fillStyle='#f3f';X.fillRect(305,s.b,5,30);
+  X.fillStyle='#fff';X.fillRect(s.x-2,s.y-2,5,5)}}
+];
+
+// ================= ОБОЛОЧКА =================
+let state='menu',sel=0,cur=null,paused=false,over=false,newHi=false;
+function start(i){sel=i;cur=G[i];cur.init();state='play';over=paused=newHi=false;beep(660,.1,'triangle')}
+function gameOver(){if(over)return;over=true;const id=G[sel].id;if(cur.score>(HI[id]||0)){HI[id]=cur.score;saveHi();newHi=true}}
+function toMenu(){state='menu';cur=null;beep(330,.06)}
+
+addEventListener('keydown',e=>{const c=e.code;if(/^Arrow|^Space$/.test(c))e.preventDefault();K[c]=true;
+ if(e.repeat&&!/^Arrow/.test(c))return;
+ if(c=='KeyM'){snd=!snd;return}
+ if(state=='menu'){if(e.repeat)return;
+  if(c=='ArrowUp'){sel=(sel+G.length-1)%G.length;beep(330,.03)}
+  if(c=='ArrowDown'){sel=(sel+1)%G.length;beep(330,.03)}
+  if(c=='Enter'||c=='Space')start(sel);return}
+ if(c=='Escape')return toMenu();
+ if(over){if(c=='Enter')start(sel);return}
+ if(c=='KeyP'){paused=!paused;return}
+ if(!paused&&cur.key)cur.key(c)});
+addEventListener('keyup',e=>{K[e.code]=false});
+addEventListener('blur',()=>{for(const k in K)K[k]=false;if(state=='play'&&!over)paused=true});
+C.addEventListener('pointerdown',()=>C.focus());
+
+function hud(){X.fillStyle='#1a0033';X.fillRect(0,0,W,16);X.fillStyle='#ff3cf0';X.fillRect(0,15,W,1);
+ T(G[sel].name,4,12,'#0ff',8,'left');T(cur.score+' / '+(HI[G[sel].id]||0),W-4,12,'#ff0',8,'right')}
+
+function menu(){X.fillStyle='#0b0016';X.fillRect(0,0,W,H);
+ for(let i=0;i<8;i++){X.fillStyle=`hsl(${280+i*6},80%,${8+i*2}%)`;X.fillRect(0,H-8*(8-i)-8,W,8)}
+ const hue=fr*2%360;T('IGRULKI',162,36,'#000',24);T('IGRULKI',160,34,`hsl(${hue},100%,60%)`,24);T('РЕТРО-АРКАДА · 1996',160,50,'#c9a6ff',8);
+ G.forEach((g,i)=>{const y=74+i*17,on=i==sel;if(on){X.fillStyle='#ff3cf0';X.fillRect(24,y-11,272,15)}
+  T((on&&fr%30<18?'▶ ':'  ')+g.name,32,y,on?'#fff':'#0ff',8,'left');T(HI[g.id]||0,288,y,on?'#ff0':'#a77fe6',8,'right')});
+ T(G[sel].h,160,204,'#ff0',8);
+ if(fr%60<40)T('ENTER — ИГРАТЬ',160,222,'#fff',8);T('↑↓ ВЫБОР  M ЗВУК '+(snd?'ВКЛ':'ВЫКЛ'),160,236,'#a77fe6',8)}
+
+function overlay(){X.fillStyle='rgba(0,0,10,.72)';X.fillRect(0,16,W,H-16);
+ if(over){T('GAME OVER',160,100,'#f33',16);T('СЧЁТ: '+cur.score,160,128,'#fff',8);
+  if(newHi&&fr%40<26)T('НОВЫЙ РЕКОРД!',160,148,'#ff0',8);T('ENTER — ЕЩЁ РАЗ',160,182,'#0ff',8);T('ESC — МЕНЮ',160,198,'#0ff',8)}
+ else{T('ПАУЗА',160,118,'#ff0',16);T('P — ПРОДОЛЖИТЬ',160,144,'#fff',8)}}
+
+let last=0,acc=0;
+function loop(t){acc+=Math.min(100,t-last);last=t;
+ while(acc>=1000/60){acc-=1000/60;fr++;if(state=='play'&&!paused&&!over)cur.update()}
+ X.textBaseline='alphabetic';
+ if(state=='menu')menu();else{cur.draw();hud();if(paused||over)overlay()}
+ requestAnimationFrame(loop)}
+
+function fit(){const s=Math.min((innerWidth-60)/W,(innerHeight-170)/H),k=s>=2?Math.floor(s):Math.max(1,s);
+ C.style.width=W*k+'px';C.style.height=H*k+'px'}
+addEventListener('resize',fit);fit();
+try{document.fonts.load('8px "Press Start 2P"')}catch(e){}
+C.focus();requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
